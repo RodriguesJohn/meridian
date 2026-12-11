@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meridian — Discovery system map</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone@7.26.0/babel.min.js"></script>
+  <style>
+    :root {
+      --bg: #000;
+      --ink: #fff;
+      --muted: #9a9a9a;
+      --dim: #6a6a6a;
+      --line: rgba(255, 255, 255, 0.22);
+    }
+    * { box-sizing: border-box; }
+    html, body, #root { height: 100%; margin: 0; }
+    body {
+      background: #000;
+      color: #fff;
+      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    button { font: inherit; color: inherit; background: none; }
+    .app { height: 100%; display: grid; grid-template-rows: auto 1fr; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      align-items: flex-end;
+      padding: 14px 18px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    header h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+    header p { margin: 3px 0 0; color: var(--muted); font-size: 12px; max-width: 640px; }
+    .key {
+      color: var(--muted);
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 11px;
+      letter-spacing: 0.02em;
+      text-align: right;
+      line-height: 1.6;
+      white-space: nowrap;
+      flex: none;
+    }
+    .body { min-height: 0; display: grid; grid-template-columns: 1fr 320px; }
+    .map-wrap { min-height: 0; overflow: auto; }
+    .stage { position: relative; width: 1560px; height: 1000px; }
+    .edges { position: absolute; inset: 0; width: 1560px; height: 1000px; pointer-events: none; }
+    .edges path { fill: none; stroke: rgba(255,255,255,0.55); stroke-width: 1.25; }
+    .edges path.copy { stroke-dasharray: 3 4; stroke: rgba(255,255,255,0.4); }
+    .edges path.dead { stroke-dasharray: 1 4; stroke: rgba(255,255,255,0.28); }
+    .edges path.is-hot { stroke: #fff; stroke-width: 1.75; stroke-dasharray: none; }
+    .elabel {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 9px;
+      fill: #fff;
+      letter-spacing: 0.02em;
+      paint-order: stroke;
+      stroke: #000;
+      stroke-width: 4px;
+    }
+    .node {
+      position: absolute;
+      text-align: left;
+      border: 1px solid rgba(255,255,255,0.72);
+      background: #000;
+      padding: 8px 10px 8px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 1;
+    }
+    .node.side { border-color: rgba(255,255,255,0.4); }
+    .node.decision { border-width: 1px; box-shadow: inset 0 0 0 1px #fff; }
+    .node.degraded { border-style: dashed; }
+    .node.off { border-style: dotted; border-color: rgba(255,255,255,0.45); }
+    .node:hover { border-color: #fff; }
+    .node.is-active { background: #fff; color: #000; border-color: #fff; box-shadow: none; }
+    .node.is-dim { opacity: 0.28; }
+    .node:focus-visible { outline: 1px solid #fff; outline-offset: 3px; }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kicker {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #cfcfcf;
+    }
+    .node.is-active .kicker,
+    .node.is-active .meta,
+    .node.is-active .ports,
+    .node.is-active .constraint { color: #333; }
+    .mark {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      border: 1px solid currentColor;
+      display: inline-block;
+      flex: none;
+    }
+    .node.on .mark { background: currentColor; }
+    .status {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 9px;
+      letter-spacing: 0.08em;
+      color: #fff;
+    }
+    .node.is-active .status { color: #000; }
+    .title { font-size: 14px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
+    .volume {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 12px;
+      letter-spacing: -0.01em;
+    }
+    .ports, .constraint, .meta {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 0.01em;
+    }
+    .constraint { color: #ddd; }
+    .node.is-active .mark { background: #000; border-color: #000; }
+    .ticks {
+      position: absolute;
+      width: 8px;
+      height: 8px;
+      pointer-events: none;
+    }
+    aside {
+      border-left: 1px solid var(--line);
+      background: #000;
+      overflow: auto;
+      padding: 16px 16px 28px;
+    }
+    aside h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.02em; }
+    aside .lede { margin: 0 0 12px; color: #d4d4d4; }
+    aside h3 {
+      margin: 14px 0 6px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    aside ul { margin: 0; padding-left: 16px; }
+    aside li { margin: 0 0 6px; }
+    aside li strong { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; font-weight: 500; }
+    .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+    .fact {
+      border: 1px solid var(--line);
+      padding: 6px 8px;
+    }
+    .fact span {
+      display: block;
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useEffect, useMemo, useState } = React;
+
+    const FIELDS = [
+      ["claim_id", "Masked id. Numeric order is not filing order."],
+      ["filed_date", "All rows are from 2025."],
+      ["claim_type", "Collision, Comprehensive, Bodily Injury, Property Damage, Liability."],
+      ["state", "Twenty states. Regulatory handling depends on it."],
+      ["intake_channel", "E-Portal ~$430, Phone ~$650, Fax/EDI ~$610."],
+      ["cost_per_claim_usd", "Fully loaded. Range $140–$1,491. Not a flat channel rate."],
+      ["claim_amount_usd", "Claimed, not paid. Range $250–$85,000."],
+      ["complexity", "Simple, Moderate, or Complex. Set by the adjuster at review."],
+      ["automation_eligibility_score", "2021 score, 0–100. Never recalibrated."],
+      ["flagged_for_human_review", "About 46% of the extract."],
+      ["requires_human_by_regulation", "About 25% of the extract, whatever the system says."],
+      ["queue_wait_hours", "Before pickup. Range 3–465. Average in the memo is 50.7h."],
+      ["handling_hours", "Elapsed active status, not continuous effort. Average 16.1h."],
+      ["total_cycle_time_hours", "Wait plus handling. Memo average 66.8h."],
+      ["disposition", "Paid in full 46%, partial 21%, denied 17%, settled 12%, pending 3%."],
+      ["denial_reason", "Only on denials. Seven reasons, including pre-existing damage."],
+      ["adjuster_id", "95 people pooled into 50 codes. Cannot read one person's book."],
+      ["document_count", "1–18 documents."],
+      ["customer_satisfaction_1to5", "1–5. About 41% blank."],
+      ["review_actually_needed", "Filled only on the 500-claim Q4 2025 calibration."],
+    ];
+
+    const NODES = {
+      portal: {
+        x: 16, y: 24, w: 158, h: 108,
+        kicker: "Intake", title: "E-Portal",
+        status: "on", volume: "170k claims/yr",
+        inn: "170k", out: "170k",
+        meta: "42.5% of the book",
+        lede: "The cheap door. Structured data writes straight into ClaimsPro. About 42.5% of volume, about $428 a claim.",
+        points: ["Barely touched until an adjuster looks at it.", "Count is 42.5% of the ~400,000 claim book, rounded."],
+      },
+      phone: {
+        x: 16, y: 148, w: 158, h: 108,
+        kicker: "Intake", title: "Phone",
+        status: "on", volume: "120k claims/yr",
+        inn: "120k", out: "120k",
+        meta: "30.1% · ~$653",
+        lede: "The expensive door. A call-center agent keys every field as the person talks. About 30.1% of volume.",
+        points: ["Transcripts land later in Databricks, at about 85% speech-recognition accuracy."],
+      },
+      fax: {
+        x: 16, y: 272, w: 158, h: 116,
+        kicker: "Intake", title: "Fax / EDI",
+        status: "degraded", volume: "110k claims/yr",
+        inn: "110k", out: "110k",
+        constraint: "OCR ~78% · EDI drops ~12%",
+        meta: "27.4% · ~$609",
+        lede: "The messy door. About 27.4% of volume. EDI is fine when it is clean. Faxes are OCR'd at about 78%, with no human check before the text enters ClaimsPro. About one partner submission in eight is missing fields, and the parser drops those silently.",
+      },
+      cp: {
+        x: 200, y: 88, w: 196, h: 176,
+        kicker: "System of record", title: "ClaimsPro",
+        status: "on", volume: "400k claims/yr",
+        inn: "400k", out: "400k",
+        constraint: "No decision API · webhook degraded",
+        meta: "Michael Torres · Veritas",
+        lede: "Licensed from Veritas. A claim lives its whole life here: intake, queues, workflow, documents. Everything else orbits it.",
+        points: [
+          "Reads: REST, about 25 documented endpoints. Paths are not in this repo.",
+          "Writes: SOAP only, about 15 operations — notes, status, documents, workflow.",
+          "No API for approve or deny. A person uses the screen, or a batch file. Michael will not open that for an AI.",
+          "Webhook: about 15 minutes late, about 5% of events never arrive. Do not build on it.",
+          "Nightly CSV is the copy that leaves for Snowflake and Databricks. It is not a live feed.",
+        ],
+      },
+      triage: {
+        x: 440, y: 24, w: 180, h: 136,
+        decision: true,
+        kicker: "Decision", title: "Rules triage",
+        status: "on", volume: "400k claims/yr",
+        inn: "400k", out: "400k",
+        constraint: "184k flagged · score ignored",
+        meta: "Type, amount, region",
+        lede: "ClaimsPro's rules engine looks at type, amount, and region, then drops the claim in a queue. About 46% are flagged for a human. The 2021 score sits on this step and the floor does not use it.",
+        points: [
+          "About 25% of claims require a human by regulation no matter what the rules say.",
+          "Of flagged claims in the calibration sample, about 42% did not actually need review.",
+        ],
+      },
+      score: {
+        x: 440, y: 180, w: 180, h: 108,
+        kicker: "On every claim", title: "2021 score",
+        status: "degraded", volume: "400k scored",
+        inn: "400k", out: "unused",
+        constraint: "Amount proxy · no monitoring",
+        meta: "Still on the screen",
+        lede: "Shipped in 2021. Inputs were amount, type, tenure, and prior claims. No monitoring, no recalibration, authors gone. It now mostly reads claim amount. Correlation with amount is −0.38. Sandra's team ignores it. Michael: the concept is right, the build is dead.",
+        points: ["Of labeled claims scored 70 or higher, 16.8% still needed a human.", "Q4 2025 labels, 500 claims, are the rebuild set. They are not an evaluation set."],
+      },
+      rag: {
+        x: 440, y: 304, w: 180, h: 96,
+        kicker: "Second attempt", title: "Retrieval pipeline",
+        status: "off", volume: "0 shipped",
+        inn: "0", out: "0",
+        constraint: "Architecture before a product",
+        meta: "Dissolved",
+        lede: "Started from the 500 calibration labels, then committed to retrieval over old claims and notes before anyone chose triage assist or adjuster copilot. Nothing reached compliance.",
+      },
+      queue: {
+        x: 664, y: 28, w: 168, h: 128,
+        kicker: "Wait", title: "Queue",
+        status: "on", volume: "400k claims/yr",
+        inn: "400k", out: "400k",
+        constraint: "Round-robin · 50.7h wait",
+        meta: "Sandra Okafor",
+        lede: "Assignment inside the queue is round-robin. Not skill, not age, not who is about to breach. Average queue wait in the extract is 50.7 hours, 76% of the 66.8-hour cycle. Sandra's line: half the cycle-time problem is a dispatch problem.",
+        points: ["At 8 a.m. adjusters sort the overnight queue by gut.", "A claim can sit three days and the system does not care."],
+      },
+      adj: {
+        x: 872, y: 28, w: 168, h: 128,
+        kicker: "Work", title: "Adjusters",
+        status: "on", volume: "15–18 / day",
+        inn: "400k", out: "400k",
+        constraint: "Seven screens · no single view",
+        meta: "95 people · Sandra",
+        lede: "Ninety-five adjusters, including 12 seniors and 4 team leads. Each carries 15 to 18 claims a day. Handling in the extract averages 16.1 hours of elapsed status, not continuous effort. The senior's week is the complex bodily-injury file, about a fifth of the queue.",
+        points: ["Turnover 22%. The exit line is paperwork, not judgment.", "One claim is about seven ClaimsPro screens, held together in the adjuster's head."],
+      },
+      dec: {
+        x: 1080, y: 48, w: 188, h: 200,
+        decision: true,
+        kicker: "Decision", title: "Human disposition",
+        status: "on", volume: "400k claims/yr",
+        inn: "400k", out: "split",
+        constraint: "AI cannot deny",
+        meta: "12 states over $10k",
+        lede: "This is the decision point. Paid, partial, denied, settled, or still pending. AI may recommend, ask for documents, route, or flag. It may not deny. Every denial is a person.",
+        points: [
+          "Twelve states, including CA, NY, NJ, FL, IL, PA, OH, and GA, require a human on any decision over $10,000.",
+          "Eight states ban fully automated adjudication without consent. Consent is not tracked. Assume it is unavailable.",
+          "Every state needs a documented appeal for an automated decision.",
+          "About 100k claims a year require a human by regulation (~25% of the extract).",
+        ],
+      },
+      paid: {
+        x: 1320, y: 8, w: 210, h: 84,
+        kicker: "Out", title: "Paid in full",
+        status: "on", volume: "≈184k",
+        inn: "184k", out: "closed",
+        meta: "46% of extract",
+      },
+      partial: {
+        x: 1320, y: 100, w: 210, h: 84,
+        kicker: "Out", title: "Partial",
+        status: "on", volume: "≈84k",
+        inn: "84k", out: "closed",
+        meta: "21%",
+      },
+      denied: {
+        x: 1320, y: 192, w: 210, h: 96,
+        kicker: "Out", title: "Denied",
+        status: "on", volume: "≈68k",
+        inn: "68k", out: "human",
+        constraint: "AI off this branch",
+        meta: "17%",
+        lede: "Denials happen, and a person owns each one. The specimen fax claim IS-CLM-2025002993 ended here, pre-existing damage, after the OCR work.",
+      },
+      settled: {
+        x: 1320, y: 296, w: 210, h: 84,
+        kicker: "Out", title: "Settled",
+        status: "on", volume: "≈48k",
+        inn: "48k", out: "closed",
+        meta: "12%",
+      },
+      pending: {
+        x: 1320, y: 388, w: 210, h: 84,
+        kicker: "Out", title: "Pending review",
+        status: "on", volume: "≈12k",
+        inn: "12k", out: "still open",
+        meta: "3% · another queue",
+        lede: "Still open at extract time. The second-year's New York file sat four days in senior review, most of that waiting in another line.",
+      },
+      batch: {
+        x: 230, y: 470, w: 180, h: 108,
+        side: true,
+        kicker: "Copy", title: "Nightly CSV",
+        status: "on", volume: "400k copied",
+        inn: "400k", out: "400k",
+        constraint: "Not a live feed",
+        meta: "Leaves ClaimsPro",
+        lede: "A nightly batch CSV is how the claim leaves ClaimsPro for the data estate. It is not the webhook, and it is not real time.",
+      },
+      snow: {
+        x: 460, y: 470, w: 190, h: 108,
+        side: true,
+        kicker: "Structured", title: "Snowflake",
+        status: "on", volume: "the book",
+        inn: "400k", out: "queries",
+        meta: "Transactions, policies, payments",
+        lede: "Structured claims transactions, policies, payments, and reference tables. The 5,000-row discovery extract came from here, masked and stratified.",
+      },
+      db: {
+        x: 700, y: 470, w: 200, h: 108,
+        side: true,
+        kicker: "Unstructured", title: "Databricks",
+        status: "on", volume: "45M notes",
+        inn: "by claim id", out: "notebooks",
+        meta: "Calls, OCR, images",
+        lede: "Adjuster notes, about 45 million. Call transcripts at about 85% accuracy. Document OCR and image metadata. Same claim id as Snowflake. Analysts join them by hand.",
+      },
+      view: {
+        x: 950, y: 470, w: 190, h: 108,
+        side: true,
+        kicker: "Missing", title: "Single-claim view",
+        status: "off", volume: "none",
+        inn: "joins", out: "0",
+        constraint: "Does not exist",
+        meta: "Build it or go without",
+        lede: "There is no service that returns one whole claim to an application. If a product needs that picture, the product builds it.",
+      },
+      extract: {
+        x: 460, y: 600, w: 190, h: 100,
+        side: true,
+        kicker: "Sample", title: "5,000-row extract",
+        status: "on", volume: "5,000 rows",
+        inn: "5,000", out: "20 fields",
+        meta: "2025 · masked",
+        lede: "The shared discovery dataset. Not the live book. Twenty columns. The last column, review_actually_needed, is filled only on the 500-claim calibration.",
+        fields: FIELDS,
+      },
+      fraud: {
+        x: 700, y: 600, w: 170, h: 100,
+        side: true,
+        kicker: "Model", title: "Fraud score",
+        status: "on", volume: "1 model",
+        inn: "scored", out: "not a denial",
+        meta: "Databricks Model Serving",
+        lede: "The one live model. Fraud scoring, with capacity for more. It is not the claim decision. There is no drift monitoring on it.",
+      },
+      mlflow: {
+        x: 890, y: 600, w: 150, h: 100,
+        side: true,
+        kicker: "Registry", title: "MLflow",
+        status: "on", volume: "in daily use",
+        inn: "models", out: "versions",
+        meta: "No drift watch",
+        lede: "The registry the data science team uses every day. Nothing in the stack watches whether a model is still right.",
+      },
+      drift: {
+        x: 1060, y: 600, w: 150, h: 100,
+        side: true,
+        kicker: "Missing", title: "Drift monitor",
+        status: "off", volume: "0",
+        inn: "0", out: "0",
+        constraint: "What killed the 2021 score",
+        lede: "No model-performance or drift monitoring today. The 2021 score looked right at launch and was quietly wrong within two years. Michael's test: if you cannot show it is still right, it does not go near live claims.",
+      },
+      audit: {
+        x: 1230, y: 600, w: 150, h: 100,
+        side: true,
+        kicker: "Missing", title: "Decision log",
+        status: "off", volume: "0 records",
+        inn: "0", out: "0",
+        constraint: "5 fields · 7 years · rationale",
+        meta: "NAIC reporting needs it",
+        lede: "Datadog records that a service ran. It does not record, for a claim, the input, model version, output, confidence, and whether a human reviewed it. That log has to be built, kept seven years, and able to produce a rationale a regulator can read. NAIC commitments — bias testing, human oversight, annual reporting — sit on top of it.",
+      },
+      llm: {
+        x: 16, y: 600, w: 190, h: 100,
+        side: true,
+        kicker: "Approved", title: "Anthropic / OpenAI",
+        status: "off", volume: "not on the path",
+        inn: "0 claims", out: "0 claims",
+        constraint: "US-East · Canada open",
+        meta: "Either, for prototypes",
+        lede: "Both are security-approved for production. Calls would route US-East. Neither is on the claim path. Canadian policyholder residency remediation is not finished. Discovery rule: no client PII in prompts.",
+      },
+      engage: {
+        x: 16, y: 740, w: 1514, h: 120,
+        side: true,
+        kicker: "Engagement", title: "$5 million · 6 months · in discovery",
+        status: "on", volume: "not a claim system",
+        inn: "week 1", out: "signed scope",
+        constraint: "Month-3 gate is performance, not activity",
+        meta: "Carlos · Laura · Priya · forward-deployed PM",
+        lede: "Tribe is in weeks 1–2 of discovery. The product is not chosen. Scope is signed by both parties at the end of week 2. Delivery runs through month 6. Continuation past month 3 depends on demonstrated performance against a claims-review standard agreed with Meridian Compliance.",
+        points: [
+          "Cost-to-serve $430–$650, target a blended −25%. On ~400k claims that band is about $43–65 million a year. The files do not print a single savings total.",
+          "Cycle time 68h average, target under 24h for simple claims. Review rate 45% to under 20%. CSAT 3.2 to above 4.0.",
+          "Carlos Reyes sponsors the P&L. Laura Chen owns the commercial frame. Priya Raman will not draw a box before the constraints. The forward-deployed PM runs the week.",
+        ],
+      },
+    };
+
+    const EDGES = [
+      ["portal", "cp", "right", "left", 0.5, 0.22, "h", "flow", ""],
+      ["phone", "cp", "right", "left", 0.5, 0.5, "h", "flow", ""],
+      ["fax", "cp", "right", "left", 0.5, 0.82, "h", "flow", ""],
+      ["cp", "triage", "right", "left", 0.32, 0.5, "h", "flow", "400k"],
+      ["triage", "queue", "right", "left", 0.5, 0.5, "h", "flow", "184k"],
+      ["queue", "adj", "right", "left", 0.5, 0.5, "h", "flow", "50.7h"],
+      ["adj", "dec", "right", "left", 0.5, 0.35, "h", "flow", ""],
+      ["triage", "score", "bottom", "top", 0.5, 0.5, "v", "flow", "all"],
+      ["score", "rag", "bottom", "top", 0.5, 0.5, "v", "dead", "off"],
+      ["dec", "paid", "right", "left", 0.12, 0.5, "h", "flow", ""],
+      ["dec", "partial", "right", "left", 0.3, 0.5, "h", "flow", ""],
+      ["dec", "denied", "right", "left", 0.5, 0.5, "h", "flow", ""],
+      ["dec", "settled", "right", "left", 0.7, 0.5, "h", "flow", ""],
+      ["dec", "pending", "right", "left", 0.88, 0.5, "h", "flow", ""],
+      ["cp", "batch", "bottom", "top", 0.35, 0.5, "v", "copy", "nightly"],
+      ["batch", "snow", "right", "left", 0.5, 0.5, "h", "copy", "structured"],
+      ["snow", "db", "right", "left", 0.5, 0.5, "h", "copy", "claim id"],
+      ["db", "view", "right", "left", 0.5, 0.5, "h", "dead", "none"],
+      ["snow", "extract", "bottom", "top", 0.5, 0.5, "v", "copy", "5k"],
+    ];
+
+    function sidePoint(node, side, t) {
+      if (side === "right") return { x: node.x + node.w, y: node.y + node.h * t };
+      if (side === "left") return { x: node.x, y: node.y + node.h * t };
+      if (side === "bottom") return { x: node.x + node.w * t, y: node.y + node.h };
+      return { x: node.x + node.w * t, y: node.y };
+    }
+
+    function pathOf(edge) {
+      const [a, b, sa, sb, fromT, toT, dir, kind, label] = edge;
+      const p = sidePoint(NODES[a], sa, fromT);
+      const q = sidePoint(NODES[b], sb, toT);
+      let d;
+      let labelAt;
+      if (dir === "h") {
+        const mid = Math.round((p.x + q.x) / 2);
+        d = "M " + p.x + " " + p.y + " H " + mid + " V " + q.y + " H " + q.x;
+        const flat = Math.abs(p.y - q.y) < 14;
+        labelAt = flat
+          ? { x: (p.x + q.x) / 2, y: p.y - 7, anchor: "middle" }
+          : { x: mid - 8, y: (p.y + q.y) / 2, anchor: "end" };
+      } else {
+        const mid = Math.round((p.y + q.y) / 2);
+        d = "M " + p.x + " " + p.y + " V " + mid + " H " + q.x + " V " + q.y;
+        const straight = Math.abs(p.x - q.x) < 14;
+        labelAt = straight
+          ? { x: p.x + 10, y: (p.y + q.y) / 2 + 3, anchor: "start" }
+          : { x: (p.x + q.x) / 2, y: mid - 8, anchor: "middle" };
+      }
+      return { a, b, d, label, kind, labelAt };
+    }
+
+    function neighborsOf(id) {
+      const set = new Set([id]);
+      EDGES.forEach(([a, b]) => {
+        if (a === id) set.add(b);
+        if (b === id) set.add(a);
+      });
+      return set;
+    }
+
+    function statusWord(s) {
+      if (s === "on") return "ON";
+      if (s === "degraded") return "DEGRADED";
+      return "OFF";
+    }
+
+    function NodeBox({ id, active, dim, pinned, onHover, onLeave, onClick }) {
+      const n = NODES[id];
+      const cls = [
+        "node",
+        n.status,
+        n.decision ? "decision" : "",
+        n.side ? "side" : "",
+        active ? "is-active" : "",
+        dim ? "is-dim" : "",
+      ].filter(Boolean).join(" ");
+      return (
+        <button
+          type="button"
+          className={cls}
+          style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
+          aria-pressed={pinned}
+          onMouseEnter={onHover}
+          onMouseLeave={onLeave}
+          onFocus={onHover}
+          onBlur={onLeave}
+          onClick={onClick}
+        >
+          <span className="top">
+            <span className="kicker"><i className="mark" aria-hidden="true" />{n.kicker}</span>
+            <span className="status">{statusWord(n.status)}</span>
+          </span>
+          <span className="title">{n.title}</span>
+          <span className="volume">{n.volume}</span>
+          <span className="ports">in {n.inn} → out {n.out}</span>
+          {n.constraint ? <span className="constraint">{n.constraint}</span> : null}
+        </button>
+      );
+    }
+
+    function Detail({ id }) {
+      if (!id) {
+        return (
+          <div>
+            <span className="kicker"><i className="mark" aria-hidden="true" />Flow</span>
+            <h2>Claim path</h2>
+            <p className="empty">Claims move left to right, from the three doors to a human decision. The lower band is the copy of the book, and what is not switched on. Select a box.</p>
+          </div>
+        );
+      }
+      const n = NODES[id];
+      return (
+        <div>
+          <span className="kicker"><i className="mark" aria-hidden="true" />{n.kicker}</span>
+          <h2>{n.title}</h2>
+          <div className="facts">
+            <div className="fact"><span>Status</span>{statusWord(n.status)}</div>
+            <div className="fact"><span>Volume</span>{n.volume}</div>
+            <div className="fact"><span>In</span>{n.inn}</div>
+            <div className="fact"><span>Out</span>{n.out}</div>
+          </div>
+          {n.constraint ? <p className="lede">{n.constraint}</p> : null}
+          {n.lede ? <p className="lede">{n.lede}</p> : null}
+          {n.points ? <ul>{n.points.map((p) => <li key={p}>{p}</li>)}</ul> : null}
+          {n.fields ? (
+            <div>
+              <h3>Columns, in order</h3>
+              <ul>{n.fields.map(([name, text]) => <li key={name}><strong>{name}</strong> — {text}</li>)}</ul>
+            </div>
+          ) : null}
+          {n.meta ? <p className="meta">{n.meta}</p> : null}
+        </div>
+      );
+    }
+
+    function App() {
+      const [hover, setHover] = useState(null);
+      const [pinned, setPinned] = useState(null);
+      const active = pinned || hover;
+      const near = useMemo(() => (active ? neighborsOf(active) : null), [active]);
+      const paths = useMemo(() => EDGES.map(pathOf), []);
+
+      useEffect(() => {
+        const onKey = (e) => { if (e.key === "Escape") setPinned(null); };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+      }, []);
+
+      return (
+        <div className="app">
+          <header>
+            <div>
+              <h1>Meridian Insurance Services — claim flow</h1>
+              <p>Left to right is a claim. Volumes are the ~400,000 book times the extract mix, rounded. The lower band is the nightly copy, and the pieces that are not on.</p>
+            </div>
+            <div className="key">
+              solid arrow · claim flow<br />
+              dashed · nightly copy<br />
+              ON · DEGRADED · OFF
+            </div>
+          </header>
+          <div className="body">
+            <div className="map-wrap">
+              <div className="stage">
+                <svg className="edges" viewBox="0 0 1560 1000" aria-hidden="true">
+                  <defs>
+                    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M0 0 L8 4 L0 8 Z" fill="#fff" />
+                    </marker>
+                  </defs>
+                  {paths.map((p) => {
+                    const hot = near && near.has(p.a) && near.has(p.b) && (p.a === active || p.b === active);
+                    return (
+                      <path
+                        key={p.a + "-" + p.b}
+                        d={p.d}
+                        className={(p.kind === "flow" ? "" : p.kind) + (hot ? " is-hot" : "")}
+                        markerEnd="url(#arrow)"
+                      />
+                    );
+                  })}
+                  {paths.filter((p) => p.label).map((p) => (
+                    <text key={"l-" + p.a + p.b} className="elabel" textAnchor={p.labelAt.anchor} x={p.labelAt.x} y={p.labelAt.y}>
+                      {p.label}
+                    </text>
+                  ))}
+                </svg>
+                {Object.keys(NODES).map((id) => (
+                  <NodeBox
+                    key={id}
+                    id={id}
+                    active={active === id}
+                    pinned={pinned === id}
+                    dim={!!near && !near.has(id)}
+                    onHover={() => setHover(id)}
+                    onLeave={() => setHover(null)}
+                    onClick={() => setPinned((cur) => (cur === id ? null : id))}
+                  />
+                ))}
+              </div>
+            </div>
+            <aside><Detail id={active} /></aside>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
